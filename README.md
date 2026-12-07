@@ -1,149 +1,298 @@
-# VinxaDevice — Stage 8 (v0.8.0)
+# VinxaDevice
 
-**Latest upgrade:** [Stage 8 reliable audio, automatic reconnection and final cloud ASR](docs/STAGE8.md). Preserve `.env`, `.venv`, `data/`, and `models/`. Supabase schema and existing credentials are unchanged. The earlier release notes below are historical.
+**Voice to Action — A voice-first AI meeting assistant with persistent conversational memory.**
 
-# VinxaDevice — Stage 6 (v0.6.0)
+![Version](https://img.shields.io/badge/version-0.8.0-0d9488) ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white) ![React](https://img.shields.io/badge/React-dashboard-61DAFB?logo=react&logoColor=black) ![Status](https://img.shields.io/badge/status-working_prototype-orange)
 
-**Latest upgrade:** [Stage 6 React companion workspace guide](docs/STAGE6.md). Preserve your existing `.env`, `.venv`, `data/` and `models/`. Open the new dashboard at http://127.0.0.1:8000/; the old console is available at `/legacy`. The sections below document previous stages for reference.
+VinxaDevice transforms spoken conversations into searchable knowledge, decisions, action items and evidence-grounded answers. Unlike a passive meeting recorder, it can participate in conversations through voice, answer questions about previous meetings and identify overlooked issues.
 
-# VinxaDevice — Stage 5 (v0.5.0)
+The current release runs on a laptop-based device simulator with a companion web dashboard. A standalone Raspberry Pi device is the intended hardware target, not a completed hardware deployment.
 
-**Latest upgrade:** [Stage 5 reliability and voice participation guide](docs/STAGE5.md). Preserve existing `.env`, `.venv`, `data/` and `models/`. Start with the guide above; the earlier documentation below is retained for reference.
+## Features
 
-# VinxaDevice — Stage 3 (v0.3.0) | VinxaMemory
+| Capability | Description |
+| --- | --- |
+| Voice-first interaction | Local Vosk wake detection, spoken questions, meeting start/stop and Deepgram text-to-speech. |
+| Real-time transcription | Deepgram Nova-3, interim and final text, anonymous speaker diarization and WebRTC voice activity detection. |
+| VinxaPulse | Open-domain meeting intelligence, summaries, decisions, tasks, risks, questions and optional proactive spoken suggestions. |
+| VinxaMemory | Search historical conversations and text-based PDFs; hybrid lexical/BGE retrieval with source citations. |
+| Contextual answers | Queries can use the current meeting, previous meetings, both sources or general model knowledge. |
+| Reliable audio | Disk-backed speech buffering, automatic live reconnection and manual recovery of interrupted final uploads. |
+| Final cloud ASR | A second recognition pass over buffered audio; the original live transcript is preserved separately. |
+| Persistent storage | SQLite by default; optional Supabase PostgreSQL with persistent pgvector embeddings. |
+| Restart-aware reports | Saved report batch checkpoints and recovery of unfinished analysis after backend restart. |
+| Companion workspace | Seven React dashboard pages, transcript export, history search, retrieval diagnostics and usage monitoring. |
+| Access controls | Device token, optional administrator authentication and production configuration safeguards. |
 
-**Voice to Action.** This release adds persistent sessions and source-grounded memory search over conversations and PDFs to the open-domain adaptive engine. It is a local development prototype, not the finished hackathon product.
+## Architecture
 
-## Stage 3 upgrade and testing
+```mermaid
+flowchart TD
+    MIC[Microphone] --> VAD[WebRTC VAD]
+    WAKE[Vosk local wake detection] --> CLIENT[Device simulator]
+    VAD --> CLIENT
+    CLIENT --> SPOOL[Local disk audio spool]
+    CLIENT <-->|Authenticated WebSocket| API[FastAPI gateway]
+    SPOOL -->|Final upload / recovery| API
+    API --> LIVE[Deepgram live ASR]
+    API --> FINAL[Deepgram final ASR]
+    LIVE --> PULSE[VinxaPulse]
+    FINAL --> JOB[Restart-aware report processing]
+    JOB --> PULSE
+    PULSE <--> GROQ[Groq LLM inference]
+    PULSE <--> MEMORY[VinxaMemory hybrid retrieval]
+    MEMORY --> BGE[BGE embeddings]
+    BGE --> DB[(SQLite or Supabase PostgreSQL)]
+    MEMORY <--> DB
+    PULSE --> DB
+    PULSE --> TTS[Deepgram Aura TTS]
+    TTS --> CLIENT
+    CLIENT --> SPEAKER[Speaker]
+    API <-->|HTTP and WebSocket| UI[React companion dashboard]
+    DB <--> API
+```
 
-See [docs/STAGE3.md](docs/STAGE3.md) first for upgrade steps, persistence, RAG, optional semantic search and optional Supabase. Preserve your existing `.env` and `.venv` when upgrading. Prior notes are in [docs/STAGE2.md](docs/STAGE2.md).
+### How a meeting works
 
-## What is implemented
+1. The device listens locally for the configured wake phrase. Idle audio is not uploaded.
+2. Once armed, speech-selected PCM audio is buffered on disk and streamed to the gateway for live transcription.
+3. Wake-prefixed requests invoke VinxaPulse or VinxaMemory; the answer is displayed and optionally spoken aloud.
+4. If a live connection fails, local speech capture continues and the client attempts to reconnect under the same meeting ID.
+5. Ending the meeting uploads the complete buffered speech for final cloud transcription. After durable transcript persistence is acknowledged, the device removes its temporary spool.
+6. The backend generates a structured intelligence report and makes the final transcript searchable. If upload or final ASR fails, the local recording remains available for recovery.
 
-- Laptop microphone capture (16 kHz mono PCM), WebRTC VAD, 400 ms pre-roll, 1 s silence hangover.
-- Explicit arming and stopping from the simulator terminal; speech automatically starts audio streaming after arming. Silence pauses streaming, not the session.
-- FastAPI device gateway with token authentication, session state, audio validation and browser event WebSockets.
-- Deepgram live transcription adapter (interim/final text, keepalive, graceful finalization). External service integration is implemented but not live-tested in the build environment.
-- Mock provider for deterministic transport tests. It does not recognize speech.
-- Responsive browser console: status, interim/final transcript, timestamped history and text export.
-- Completed sessions and reports are stored in SQLite by default, or optional Supabase PostgreSQL. No raw audio files are retained by the server.
-- Memory query API and UI, text-based PDF upload, source excerpts with timestamps/page numbers, deletion, optional CPU BGE hybrid retrieval.
-- WAV replay through real VAD, synthetic mock transport demo and automated tests.
+## Technology stack
 
-## Quick start (Windows PowerShell)
+| Layer | Technology |
+| --- | --- |
+| Device runtime | Python, SoundDevice, WebRTC VAD, Vosk |
+| Audio | 16 kHz mono PCM16 input; half-duplex voice playback |
+| Speech recognition | Deepgram Nova-3, live and prerecorded ASR |
+| Speech synthesis | Deepgram Aura |
+| Intelligence | Groq, `openai/gpt-oss-120b` and `openai/gpt-oss-20b` (configurable) |
+| Backend | FastAPI, Uvicorn, WebSockets, Pydantic, HTTPX |
+| Retrieval | Lexical/fuzzy matching and optional FastEmbed BGE-small-en-v1.5 |
+| Persistence | SQLite or Supabase PostgreSQL, pgvector |
+| Document processing | PyMuPDF |
+| Dashboard | React, JavaScript and CSS; bundled runtime, no npm build required |
+| Testing | pytest, simulated providers, local WebSocket integration tests |
 
-Install Python 3.11 or 3.12 from python.org if needed. Open the extracted `vinxa-device` folder in VS Code, then open a PowerShell terminal there. The folder containing this README is the repository root.
+## Getting started
+
+### Prerequisites
+
+- Python 3.11 recommended; Git and a microphone/speaker for interactive testing.
+- Deepgram and Groq credentials for real cloud transcription and intelligence.
+- Optional Vosk wake model, semantic search dependencies and Supabase database.
+
+### 1. Install dependencies
+
+Open the repository root in Windows PowerShell:
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-voice.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-memory.txt
 Copy-Item .env.example .env
 ```
 
-You do not need to activate the virtual environment; these commands avoid PowerShell execution-policy issues. On macOS/Linux use `python3 -m venv .venv`, `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`, and `cp .env.example .env`. Linux may require the PortAudio runtime package (`libportaudio2` on Debian/Ubuntu).
+Run the copy command only on a fresh installation; do not overwrite an existing `.env`. The voice and memory requirements are optional if those features are not needed. On macOS/Linux use `python3 -m venv .venv`, `.venv/bin/python` and `cp .env.example .env`. Linux may require the PortAudio runtime (`libportaudio2` on Debian/Ubuntu).
 
-### Terminal 1 — start backend
+### 2. Configure the environment
+
+The default `.env.example` uses a mock transcription provider and SQLite. For real cloud operation, edit `.env`:
+
+```dotenv
+TRANSCRIPTION_PROVIDER=deepgram
+DEEPGRAM_API_KEY=your_deepgram_key
+DEEPGRAM_MODEL=nova-3
+DEEPGRAM_LANGUAGE=en
+GROQ_API_KEY=your_groq_key
+GROQ_MODEL=openai/gpt-oss-120b
+GROQ_FAST_MODEL=openai/gpt-oss-20b
+VINXA_DB_PATH=data/vinxa.sqlite3
+VINXA_DB_URL=
+VINXA_SEMANTIC_SEARCH=true
+VINXA_TTS_ENABLED=true
+VINXA_LIVE_INSIGHTS=true
+VINXA_RELIABLE_AUDIO=true
+VINXA_AUDIO_SPOOL=data/audio_spool
+```
+
+Use actual credentials from [Deepgram](https://console.deepgram.com/) and [Groq](https://console.groq.com/). Model availability and quotas depend on the account. Set `VINXA_SEMANTIC_SEARCH=false` if optional memory dependencies are not installed. Never commit `.env`.
+
+### 3. Configure offline wake detection (optional)
+
+Download [Vosk small English model](https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip), extract it to `models/vosk-model-small-en-us-0.15/`, and add:
+
+```dotenv
+VINXA_WAKE_MODEL=models/vosk-model-small-en-us-0.15
+VINXA_IDLE_WAKE_PHRASE=hey assistant
+```
+
+The path must contain the actual extracted model folders (`am`, `conf`, etc.). Without the model, use the auto-arm command below. Offline wake detection does not provide offline meeting transcription.
+
+### 4. Run the backend — Terminal 1
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000/ in your browser. `/health` reports provider and connection status. The backend serves the console directly; no Node/npm install is required for this release.
+- Dashboard: <http://127.0.0.1:8000/>
+- Health: <http://127.0.0.1:8000/health>
+- Legacy console: <http://127.0.0.1:8000/legacy>
 
-### Terminal 2 — test transport first (no API key or microphone needed)
+Keep the development server bound to localhost. Run one worker and one replica.
 
-Open a second terminal in the same folder.
+### 5. Run the device — Terminal 2
+
+With the local wake model configured:
+
+```powershell
+.\.venv\Scripts\python.exe -m device.simulator.main --voice
+```
+
+Without a wake model, obtain recording consent and arm immediately:
+
+```powershell
+.\.venv\Scripts\python.exe -m device.simulator.main --voice --auto-arm
+```
+
+To test transport without credentials or a microphone, leave `TRANSCRIPTION_PROVIDER=mock`, start the backend and run:
 
 ```powershell
 .\.venv\Scripts\python.exe -m device.simulator.main --demo
 ```
 
-Expected: two synthetic speech bursts; the dashboard displays two clearly marked `[MOCK]` finalized segments, at 00:00 and 00:03, and ends in Complete. This tests real local WebSocket transport, not speech recognition or microphone capture.
+Mock output is synthetic text, not speech recognition.
 
-### Terminal 2 — test your actual microphone (still mock mode)
+## Voice commands
+
+| Example | Action |
+| --- | --- |
+| Hey assistant | Start a session from configured local standby. |
+| Hey assistant, summarize our discussion | Summarize current meeting context. |
+| Hey assistant, what did we decide about hosting for Project Atlas? | Search relevant stored conversations and current context. |
+| Hey assistant, what are we overlooking? | Request analysis or suggestions. |
+| Hey assistant, enable proactive suggestions | Allow optional spoken suggestions. |
+| Hey assistant, only speak when asked | Disable proactive spoken suggestions. |
+| Hey assistant, mute yourself | Mute subsequent audio replies, not recording. |
+| Hey assistant, unmute yourself | Re-enable spoken replies. |
+| Hey assistant, end the meeting | Stop recording and initiate finalization. |
+
+Speak the active wake prefix and question together; long pauses can split commands. Questions about earlier meetings require relevant recorded evidence. The dashboard is not required for ordinary voice operation.
+
+## Companion dashboard
+
+| Page | Purpose |
+| --- | --- |
+| Overview | Device connectivity, session statistics and recent meetings. |
+| Live meeting | Streaming transcript, AI replies, reports, final-ASR status and transcript export. |
+| Meeting history | Search and reopen stored sessions. |
+| VinxaMemory | Ask questions, inspect source excerpts, upload/delete PDFs and inspect retrieval without an LLM call. |
+| Action center | Read-only extracted tasks, decisions, owners, deadlines and unresolved questions. |
+| Device management | Connection status and voice configuration guidance. |
+| System monitoring | Provider usage, estimated token scheduling and cooldown diagnostics. |
+
+## Persistent storage and Supabase
+
+SQLite is sufficient for local development. To use cloud persistence:
+
+1. Create a dedicated [Supabase](https://supabase.com/dashboard) project.
+2. Execute [`supabase/001_memory.sql`](supabase/001_memory.sql), followed by [`supabase/002_production.sql`](supabase/002_production.sql) in the SQL Editor.
+3. Copy the Session pooler PostgreSQL URI, insert the URL-encoded database password and set `VINXA_DB_URL` in `.env`.
+4. Install `requirements-memory.txt` if not already installed.
+5. For an existing SQLite history, stop the backend, back up the database and run:
 
 ```powershell
-.\.venv\Scripts\python.exe -m device.simulator.main --list-devices
-.\.venv\Scripts\python.exe -m device.simulator.main
+.\.venv\Scripts\python.exe scripts/migrate_sqlite.py
+.\.venv\Scripts\python.exe scripts/migrate_sqlite.py --apply
 ```
 
-Press Enter to arm after obtaining consent. Speak, pause, and speak again. The console should alternate between Armed and Recording. Press Enter again to stop and finalize. Mock text will not match your speech. If needed, select an input index with `--input-device 1` (replace 1 with your actual index). `--auto-arm` skips the first Enter prompt, but consent is still required.
+The first command previews the migration; the second copies missing IDs without modifying the source database. Skip both if starting with an empty cloud database. Embeddings are generated lazily and reused across restarts. PostgreSQL stores vectors using pgvector; scoring currently runs in Python rather than an approximate nearest-neighbor index.
 
-### Enable real speech recognition
+Restart and verify `/health` reports `supabase-postgres`. See [Stage 7](docs/STAGE7.md) for database and authentication details.
 
-1. Create a Deepgram account at https://console.deepgram.com/ and obtain an API key. Verify quota and model access.
-2. Edit `.env` (never share or commit the key):
+## Audio recovery
 
-```dotenv
-TRANSCRIPTION_PROVIDER=deepgram
-DEEPGRAM_API_KEY=your_actual_key_here
-DEEPGRAM_MODEL=nova-3
-DEEPGRAM_LANGUAGE=en
-```
-
-3. Stop the backend with Ctrl+C and restart it using the same Terminal 1 command.
-4. Run the normal microphone simulator (not `--demo`). Arm, speak, pause, speak again, then press Enter to stop. Real interim and final text should appear. If your account/model/language combination is unsupported, adjust `.env` based on Deepgram's documentation.
-
-Provider reference: https://developers.deepgram.com/reference/speech-to-text/listen-streaming . Real provider credentials and microphone hardware are not available in the build environment, so this is the required next acceptance test.
-
-## Optional: replay a recording
-
-Use a consented recording in mono, 16 kHz, signed 16-bit PCM WAV. With FFmpeg installed, convert using `ffmpeg -i input.wav -ar 16000 -ac 1 -c:a pcm_s16le input16.wav`. Then run:
+If the dashboard remains at **Awaiting buffered audio**, the final upload may have failed. Keep the backend running, stop the active simulator and use:
 
 ```powershell
-.\.venv\Scripts\python.exe -m device.simulator.main --wav input16.wav
+.\.venv\Scripts\python.exe -m device.simulator.main --list-buffered
+.\.venv\Scripts\python.exe -m device.simulator.main --recover-audio YOUR_SESSION_ID
 ```
 
-## Run tests
+Use the actual session ID and original device configuration. Do not delete the matching database session or `data/audio_spool/` before recovery. Interrupted uploads restart from the beginning; successful duplicate submissions do not create another report.
+
+If final cloud ASR is unavailable, `VINXA_RELIABLE_AUDIO=false` provides a live-only fallback for **new** meetings after restarting both processes. This disables buffering and the second ASR pass for those meetings. Existing pending audio can still be recovered. See [Stage 8](docs/STAGE8.md).
+
+## Testing and validation
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-## Troubleshooting
+The Stage 8 release previously passed 101 automated tests covering transport, VAD, voice routing, memory retrieval, reporting, persistence and audio recovery. Tests use simulated providers and local integration fixtures; this is not a measured speech-recognition accuracy result or a guarantee of uninterrupted cloud operation.
 
-| Symptom | What to check |
-|---|---|
-| `py` not found | Install Python or use `python -m venv .venv`. |
-| No microphone or PortAudio error | Enable Windows Settings > Privacy & security > Microphone access for desktop apps; use `--list-devices`. |
-| Invalid sample rate | Select another input device or configure its Windows audio format. This release requires a 16 kHz-capable input; automatic resampling is not yet implemented. |
-| Dashboard offline | Verify Terminal 1 is running and http://127.0.0.1:8000/health responds. |
-| Only mock text | Set `TRANSCRIPTION_PROVIDER=deepgram` in `.env` and restart backend. |
-| No speech detected | Check mic selection, speak close to the microphone, and verify input level. VAD sensitivity may need tuning for your room. |
-| Provider fails | Verify key, account quota, model/language and network access. No live provider fallback is enabled. |
-| Stop before final transcript | Use Enter, not Ctrl+C, for graceful finalization. |
+The laptop simulator, dashboard, historical voice recall and Supabase migration have been exercised during development. Final audio upload/ASR has also failed in a live trial and remains an acceptance-testing priority.
 
-## Repository map
+To verify the full workflow on your machine, record a consented meeting, ask a live question, end the meeting, inspect the final report and query it through VinxaMemory. Test reconnection by stopping only the backend during a meeting, speaking while it is unavailable, restarting it and checking that the offline speech appears in the final transcript. See [acceptance tests](docs/ACCEPTANCE_TESTS.md) and [Stage 8 tests](docs/STAGE8.md).
+
+## Repository structure
 
 ```text
-backend/app/          FastAPI, session state, transcription, intelligence, memory and browser console
-supabase/             Optional private-schema SQL migration
-device/core/          Shared protocol, speech gate, WebSocket client
-device/simulator/     Microphone, WAV and synthetic demo CLI
-tests/                Automated unit and gateway tests
-docs/                 Protocol, architecture and next acceptance tests
+vinxa-device/
+├── backend/app/         FastAPI, ASR, sessions, intelligence, memory, dashboard
+├── device/core/         Protocol, VAD, voice, audio spool and reconnect logic
+├── device/simulator/    Microphone, voice, WAV replay and recovery CLI
+├── supabase/            PostgreSQL and pgvector migrations
+├── scripts/             SQLite-to-PostgreSQL migration
+├── tests/               Automated regression and integration tests
+├── docs/                Architecture, protocol and release documentation
+├── .env.example         Configuration template (no real credentials)
+├── requirements.txt     Core runtime dependencies
+├── requirements-dev.txt Test dependencies
+├── requirements-voice.txt  Optional local wake model runtime
+└── requirements-memory.txt Optional embeddings and PostgreSQL support
 ```
 
-## Scope and limitations
+## Security, privacy and known limitations
 
-- Local-only prototype: bind to `127.0.0.1`. Browser APIs are unauthenticated and completed sessions are persisted. **Do not expose this server to the internet or use sensitive recordings.** Device token is a shared development secret, not production device provisioning.
-- Real transcription sends audio to a third-party service; obtain consent and review provider data policies. Local server does not persist raw audio.
-- Network interruption marks the session as failed; reconnect/resume and durable offline audio recovery are not implemented. The microphone queue is bounded and fails explicitly on overflow.
-- This release uses a lightweight HTML/CSS/JS console to remove frontend build dependencies during the audio milestone. React/TypeScript migration and the full UI belong to Stage 4.
-- Adaptive Groq intelligence is implemented; configure `GROQ_API_KEY` and `GROQ_MODEL` in `.env` and see [Stage 2.2](docs/STAGE2.md). Reports are generated after stopping. SQLite persistence and memory RAG are implemented, with optional Supabase PostgreSQL and BGE integration. Multi-user authentication, pgvector indexing, Raspberry Pi GPIO, ESP32 firmware, deployment and hardware validation remain future stages.
-- Confirm pre-hackathon development is allowed before using this code in the event. Confirm the hardware kit before wiring or writing board-specific integration.
+- Obtain informed recording consent. Cloud speech recognition and intelligence send audio or text to external providers; review their data-handling policies. VinxaDevice is not a fully offline transcription or private local AI application.
+- The local audio spool is unencrypted and bounded to one hour of gated audio. Interrupted spools remain until recovered or manually removed. Dashboard deletion does not delete an offline device's spool; delete derived records separately as appropriate.
+- VAD-selected speech is not a continuous recording. Missed speech, capture overflow, abrupt power loss and audio suppressed during TTS cannot be reconstructed. Full echo cancellation and barge-in are not implemented.
+- Live AI requires connectivity; initial arming requires a reachable backend. Offline buffering is not offline speech recognition. Final ASR incurs additional provider usage and may fail or misrecognize speech.
+- Speaker numbers are inferred labels, not verified identities. AI answers and extracted decisions can be wrong; inspect the cited source before acting.
+- The admin gate is optional in local mode. This is a single-organization prototype, not a multi-tenant production service. Public deployment requires TLS, strong credentials, host restrictions and a security review. See [Stage 7](docs/STAGE7.md).
+- Report recovery is single-process and checkpoint-based, not a distributed exactly-once queue. The React runtime is bundled and should be modernized before public deployment.
+- Never publish credentials, raw recordings, saved databases, private reports or downloaded model weights. No real Raspberry Pi hardware validation or public backend deployment is claimed.
 
-## Stage 4 update (voice-first)
+## Roadmap
 
-See [docs/STAGE4.md](docs/STAGE4.md). Run `python -m device.simulator.main --voice --auto-arm` for audible, wake-prefixed meeting questions and automatic memory lookup. Install the optional offline wake model for `--voice` standby/start/stop. The original manual simulator remains available. The dashboard is optional.
+- [x] Audio capture, VAD and live ASR
+- [x] Adaptive intelligence and structured reports
+- [x] Persistent memory and hybrid retrieval
+- [x] Voice interaction and optional proactive participation
+- [x] Quota-aware inference and voice retrieval safeguards
+- [x] React companion dashboard
+- [x] PostgreSQL support, persistent embeddings and restart-aware report processing
+- [x] Disk-backed audio buffering, reconnect and final cloud ASR implementation
+- [ ] Complete live final-ASR recovery and reliability validation
+- [ ] Harden and deploy cloud backend
+- [ ] Raspberry Pi integration, physical privacy controls, LED and portable power
+- [ ] Multi-speaker hardware acceptance testing and standalone demonstration
 
-## Stage 5.1 — Quota-aware operation
-See [docs/STAGE5.1.md](docs/STAGE5.1.md) for upgrade, usage monitoring, limits and tests.
+## Documentation
 
-## Stage 5.2 — Memory retrieval
+- [Architecture](docs/ARCHITECTURE.md) · [Device protocol](docs/DEVICE_PROTOCOL.md) · [Acceptance tests](docs/ACCEPTANCE_TESTS.md)
+- [Adaptive intelligence](docs/STAGE2.md) · [Memory](docs/STAGE3.md) · [Voice](docs/STAGE4.md)
+- [Reliability](docs/STAGE5.md) · [Quota scheduling](docs/STAGE5.1.md) · [Retrieval](docs/STAGE5.2.md) · [Voice recall fix](docs/VOICE_RECALL_FIX.md)
+- [Dashboard](docs/STAGE6.md) · [Report hotfix](docs/REPORT_HOTFIX.md) · [Production backend](docs/STAGE7.md) · [Reliable audio](docs/STAGE8.md)
 
-See [docs/STAGE5.2.md](docs/STAGE5.2.md) for upgrade steps, retrieval diagnostics, optional semantic search and acceptance tests. Existing data is reused without a database migration. Keep your `.env`, `.venv`, `data/` and `models/` when upgrading.
+Earlier release documents are historical; use this README and Stage 8 for the current workflow. When upgrading, preserve `.env`, `.venv/`, `data/` and `models/`.
 
-## Stage 7 (v0.7.0)
-See [docs/STAGE7.md](docs/STAGE7.md) for persistent embeddings, restart-aware report jobs, local admin authentication and the optional Supabase migration. Start with SQLite; do not expose the local development server publicly.
+---
+
+**VinxaDevice — From conversations to actionable knowledge.**
