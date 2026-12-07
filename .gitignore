@@ -1,0 +1,54 @@
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+
+# Meeting recordings and databases
+data/
+data_backup/
+audio_spool/
+*.sqlite
+*.sqlite3
+*.db
+*.wav
+*.pcm
+
+# Downloaded AI models
+models/
+.cache/
+*.onnx
+*.safetensors
+
+# Logs
+*.log
+logs/
+
+# Frontend dependencies
+node_modules/
+.next/
+dist/
+build/
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Project archives
+*.zip
